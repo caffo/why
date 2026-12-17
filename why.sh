@@ -1,7 +1,8 @@
+# shellcheck shell=bash
 # why: ask Claude Code about the command that just failed.
 # Bash port of https://gist.github.com/amalucelli/6db49733eac10b7ff5d92e309461b2c9
 #
-# Install: add ". ~/Work/why/why.sh" as the LAST line of ~/.bashrc. The failure
+# Install: source this file as the LAST line of ~/.bashrc. The failure
 # hook must run first in PROMPT_COMMAND, before another hook overwrites $?.
 #
 # Bash never sees a command's output, so "why" reads it from the terminal:
@@ -10,15 +11,26 @@
 #           keybind = chain=text:why "$(pbpaste)"\r).
 # Anywhere else it sends only the command and its exit code.
 
-# Matches a screen line that holds a prompt. The default fits PS1="\w (branch) $ ".
-[[ -n ${WHY_PROMPT_RE-} ]] || WHY_PROMPT_RE='^[~/].* \$( |$)'
+# mapfile and negative array indexes; macOS still ships bash 3.2 as /bin/bash.
+if ((BASH_VERSINFO[0] < 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] < 4))); then
+  echo "why: needs bash 4.4 or newer, this is $BASH_VERSION" >&2
+  return 1
+fi
+
+# Matches a screen line that holds a prompt. The default fits prompts that
+# start with the working directory, optionally after user@host: (Debian/Ubuntu).
+# shellcheck disable=SC2016 # a literal $, not an expansion
+[[ -n ${WHY_PROMPT_RE-} ]] || WHY_PROMPT_RE='^([^ ]+@[^ :]+:)?[~/].*\$( |$)'
 
 why() {
   local screen=
   if [[ -n ${1-} && -r $1 ]]; then
     screen=$(<"$1")
-    # Delete only a temp dump, never a file the user named by hand.
-    case $1 in "${TMPDIR:-/tmp}"*|/private"${TMPDIR:-/tmp}"*|/tmp/*) rm -f -- "$1" ;; esac
+    # Delete only a Ghostty dump ($TMPDIR/<random>/screen.txt), never a file the user named by hand.
+    local dir=${1%/*}
+    if [[ ${1##*/} == @(screen|history|selection).txt && ${dir%/*}/ -ef ${TMPDIR:-/tmp}/ ]]; then
+      rm -f -- "$1" && rmdir -- "$dir" 2>/dev/null
+    fi
   elif [[ -n ${TMUX-} ]]; then
     screen=$(tmux capture-pane -p -J -S -200 2>/dev/null)
   elif [[ -n ${REX_BLOCK-} ]]; then
